@@ -890,6 +890,49 @@ do
   items[1002].slow = nil
 end
 
+print("== watchlist")
+do
+  local soundsBefore = soundsPlayed
+  SlashCmdList.FLOOR("watch 1001 90c LW mats")
+  SlashCmdList.FLOOR("watch 1003 40c")
+  SlashCmdList.FLOOR("watch 7777 1s")
+  SlashCmdList.FLOOR("watch 1001")   -- no price: usage with the last known low
+  SlashCmdList.FLOOR("watch")        -- the list
+  check(FloorDB.watch[1001] and FloorDB.watch[1001].buy == 90 and FloorDB.watch[1001].note == "LW mats", "/floor watch stores the price and note")
+  check(FloorDB.watch[1003] and FloorDB.watch[1003].buy == 40 and FloorDB.watch[1003].note == nil, "a watch without a note stores none")
+  Floor.Scan.lastStart = nil
+  SlashCmdList.FLOOR("scan")
+  Pump(6); Pump(6); Pump(6)
+  local w = {}
+  for _, c in ipairs(Floor.Scan.lists.watch) do w[c.itemID] = c end
+  check(w[1001] ~= nil and w[1001].buy == 90 and w[1001].note == "LW mats" and w[1001].unitProfit == 10, "Light Leather at 80c is a watch hit against 90c (" .. tostring(w[1001] and w[1001].unitProfit) .. ")")
+  check(w[1001] and w[1001].alerted == true and soundsPlayed == soundsBefore + 1, "the hit was called out once, with a sound (" .. (soundsPlayed - soundsBefore) .. ")")
+  check(w[1001] and w[1001].detailed and w[1001].belowUnits == 30, "its listing check counts the 30 units at or under 90c (" .. tostring(w[1001] and w[1001].belowUnits) .. ")")
+  check(w[1003] ~= nil and w[1003].unitProfit == -20 and not w[1003].alerted and not w[1003].detailed, "Linen Cloth at 60c sits above its 40c price: listed, not called out, not checked")
+  local shown, stub = {}, nil
+  for _, c in ipairs(Floor.Scan.Visible("watch")) do shown[c.itemID] = c; if c.stub then stub = c end end
+  check(shown[1001] and shown[1003] and shown[7777], "the watch view lists the hit, the waiting item and the unseen item")
+  check(stub ~= nil and stub.itemID == 7777 and stub.buy == 100, "the unseen item is a stub with its price")
+  local v = Floor.Scan.Visible("watch")
+  check(v[1].itemID == 1001 and v[2].itemID == 1003 and v[3].itemID == 7777, "order: most under the price first, waiting next, unseen last")
+  check(Floor.Scan.WatchHits() == 1 and FloorDB.last.watch and #FloorDB.last.watch == 2, "one hit counted; the last scan saved both seen rows (" .. tostring(FloorDB.last.watch and #FloorDB.last.watch) .. ")")
+  check(Floor.Scan.doneStatus:find("1 watched at your price", 1, true) ~= nil, "the done line mentions the hit")
+  SlashCmdList.FLOOR("mode watch")
+  Floor.UI.Show()
+  Pump()
+  check(FloorDB.mode == "watch" and FloorFrame.modeWatch ~= nil and FloorFrame.modeWatch:GetText() == "> Watch", "the Watch view has its button and draws (" .. tostring(FloorFrame.modeWatch and FloorFrame.modeWatch:GetText()) .. ")")
+  SlashCmdList.FLOOR("min 5s")
+  check(FloorDB.mins.watch == nil and Floor.Scan.MinUnit("watch") == 0, "the watch view takes no minimum")
+  Floor.Scan.Open(stub)
+  check(AuctionHouseFrame.selected == nil or AuctionHouseFrame.selected ~= stub, "opening a stub does nothing")
+  SlashCmdList.FLOOR("unwatch 1003")
+  SlashCmdList.FLOOR("watch 7777 off")
+  check(FloorDB.watch[1003] == nil and FloorDB.watch[7777] == nil and FloorDB.watch[1001] ~= nil, "/floor unwatch and /floor watch <item> off remove items")
+  check(#Floor.Scan.Visible("watch") == 1, "the view drops them at once (" .. #Floor.Scan.Visible("watch") .. ")")
+  SlashCmdList.FLOOR("mode floor")
+  Pump()
+end
+
 print("== sure things: the unified view")
 SlashCmdList.FLOOR("mode all")
 check(FloorDB.mode == "all", "/floor mode all switches to the unified view")
@@ -933,6 +976,8 @@ check(FloorDB.loop == 0, "a loop under 30 seconds is refused")
 print("== reset keeps memory")
 SlashCmdList.FLOOR("reset")
 check(Floor.History.Count() >= 11 and Floor.Scan.MinUnit("floor") == 1 and Floor.Scan.Budget("floor") == nil, "/floor reset keeps the price memory and clears the per-view settings")
+check(FloorDB.watch[1001] ~= nil and FloorDB.watch[1001].buy == 90, "/floor reset keeps the watchlist")
+SlashCmdList.FLOOR("unwatch 1001")
 SlashCmdList.FLOOR("reset history")
 check(Floor.History.Count() == 0, "/floor reset history clears it")
 

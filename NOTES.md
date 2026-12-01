@@ -13,6 +13,13 @@ could pay against how much work they are.
   (https://support.tradeskillmaster.com/tsm-addon-documentation/tsm-addon-sniper-operations).
   Common TSM starting point for a dip threshold: 60-70% of market, which
   matches Floor's default 60%.
+- **Watchlist** (done, v0.8.0, Dec 1, 2026). `/floor watch <item> <price>
+  [note]`: every scan and Snipe cycle calls out a watched item listed at or
+  under the price, the Watch view shows how far under (or over) the lowest
+  sits, and items the scan did not see show as not seen. Built for buying
+  Thick Leather for Leatherworking 150-250. Still open from the original
+  idea: tracking your average cost against the current price and saying when
+  to post; that belongs with the posting helper below.
 
 ## Worth building next
 
@@ -21,13 +28,10 @@ could pay against how much work they are.
    (vendor it, or post at X). Deposit math per duration (5% / 20% / 60% of
    vendor price for 2h / 8h / 24h) and the 5% cut, so the net is honest. The
    browse data already holds every price; bags need `C_Container`. This closes
-   the loop: Floor buys, then tells you how to sell.
-2. **Thesis watchlist.** Items with a reason and a date ("raids Dec 9":
-   consumables, enchanting mats, resistance gear by wing; "Legacy profession
-   points": mid-tier mats like Mageweave, Thick Leather, Mithril). Track your
-   average cost against the current price and say when to post. Alert when
-   the scan sees a watched item at or under a buy price.
-3. **Waylaid Crates to Merchant's Favor.** Crates sell on the auction house;
+   the loop: Floor buys, then tells you how to sell. The watchlist's missing
+   half lives here too: average cost paid per watched item against today's
+   price, and a "post now" nudge.
+2. **Waylaid Crates to Merchant's Favor.** Crates sell on the auction house;
    turning them in at Durotar Supply and Logistics pays Favor (about 5-30 per
    crate by tier), which buys recipes, mounts and titles. A view listing the
    cheapest copper-per-Favor crates on the auction house would make the
@@ -35,16 +39,16 @@ could pay against how much work they are.
    (method.gg and outof.games have lists). Sources:
    https://www.method.gg/wow-forever/how-to-get-waylaid-crates-and-merchants-favor-in-wow-forever,
    https://outof.games/realms/forever/auctions/waylaid-crates/
-4. **Limited-supply vendor recipes.** Classic staple: vendors sell some
+3. **Limited-supply vendor recipes.** Classic staple: vendors sell some
    recipes in limited stock at fixed prices; they resell on the auction house
    for more. Floor already knows merchant prices through Auctionator's cache;
    a view comparing merchant price against the auction house's lowest, for
    recipes only, would show the gap (and the reverse: recipes dumped below
    their vendor buy price).
-5. **Disenchant shuffle** once an Enchanting alt exists: compare gear buyouts
+4. **Disenchant shuffle** once an Enchanting alt exists: compare gear buyouts
    against the expected disenchant value (dust, essence, shard prices from the
    scan times drop rates). Needs a disenchant table for classic item levels.
-6. **Cross-faction arbitrage** via the neutral auction houses (15% cut). On
+5. **Cross-faction arbitrage** via the neutral auction houses (15% cut). On
    the PvE ruleset both factions can be played. A level-1 Alliance alt parked
    at an auction house would show whether the Alliance side is cheaper; Floor's
    memory is per character's faction, so it could hold both.

@@ -21,8 +21,8 @@ local S = {}
 F.Scan = S
 
 S.state = "idle"        -- idle | browse | detail | bids | done
-S.lists = { floor = {}, dips = {}, bids = {}, crafts = {} }
-S.results = { floor = {}, dips = {}, bids = {}, crafts = {} }   -- mode -> key -> candidate, to avoid duplicates
+S.lists = { floor = {}, dips = {}, bids = {}, crafts = {}, watch = {} }
+S.results = { floor = {}, dips = {}, bids = {}, crafts = {}, watch = {} }   -- mode -> key -> candidate, to avoid duplicates
 S.candidates = S.lists.floor            -- the floor list, kept under its old name
 S.market = {}                           -- itemID -> { minPrice, total, raw } from the last scan
 S.browseCount = 0
@@ -233,7 +233,7 @@ S.SORT_ORDER = { "both", "volume", "ratio", "profit", "unit", "lowest", "vendor"
 
 -- Each view keeps its own order. Dips default to volume seen (how many units
 -- are on the market, a liquidity signal) and then profit per unit.
-S.SORT_DEFAULTS = { all = "both", floor = "both", dips = "volume", bids = "both", crafts = "both" }
+S.SORT_DEFAULTS = { all = "both", floor = "both", dips = "volume", bids = "both", crafts = "both", watch = "unit" }
 
 -- The lowest listed unit price of an item in the last scan, or nil.
 function S.Price(itemID)
@@ -278,6 +278,9 @@ end
 -- Min profit per unit and max spend are kept per view.
 function S.MinUnit(mode)
   mode = mode or (F.db and F.db.mode) or "floor"
+  if mode == "watch" then
+    return 0 -- the buy price is the whole test
+  end
   local mins = F.db and F.db.mins
   local v = mins and mins[mode]
   if v and v >= 1 then
@@ -410,6 +413,9 @@ function S.Visible(mode)
   if mode == "all" then
     return S.VisibleAll()
   end
+  if mode == "watch" then
+    return S.VisibleWatch()
+  end
   local list = S.lists[mode] or S.lists.floor
   local out = {}
   local minTotal = F.db.minTotalProfit or 0
@@ -448,6 +454,45 @@ function S.Visible(mode)
     end
   end
   table.sort(out, S.Comparator(mode))
+  return out
+end
+
+-- The watch view lists every watched item: those seen in the last scan at or
+-- under the buy price first (in the view's order), then the ones still above
+-- it, then stubs for items the scan did not see at all. Only the budget
+-- hides a row, and only when the item is at your price but out of reach.
+function S.VisibleWatch()
+  local out, seen = {}, {}
+  local budget = S.Budget("watch")
+  for _, c in ipairs(S.lists.watch) do
+    seen[c.itemID] = true
+    local w = F.db.watch and F.db.watch[c.itemID]
+    local keep = w ~= nil and not F.db.ignore[c.itemID] -- unwatched since the scan: gone
+    if keep and w.buy ~= c.buy then
+      -- the price changed since the scan: re-test the row against the new one
+      c.buy, c.ref, c.note = w.buy, w.buy, w.note
+      c.unitProfit = w.buy - c.minPrice
+      c.detailed, c.belowUnits, c.belowProfit, c.tiers, c.tiersAll = false, nil, nil, nil, nil
+    end
+    if keep and budget and c.unitProfit >= 0 and S.Affordable(c) == 0 then
+      keep = false
+    end
+    if keep then
+      table.insert(out, c)
+    end
+  end
+  table.sort(out, S.Comparator("watch"))
+  local stubs = {}
+  for itemID, w in pairs(F.db.watch or {}) do
+    if not seen[itemID] and not F.db.ignore[itemID] then
+      table.insert(stubs, { mode = "watch", stub = true, itemID = itemID, itemKey = { itemID = itemID },
+        buy = w.buy, note = w.note, ref = w.buy, minPrice = 0, unitProfit = 0, total = 0, detailed = false })
+    end
+  end
+  table.sort(stubs, function(a, b) return a.itemID < b.itemID end)
+  for _, s in ipairs(stubs) do
+    table.insert(out, s)
+  end
   return out
 end
 
@@ -491,8 +536,8 @@ function S.Start(opts)
   S.phases = S.quick and { S.PHASES[1] } or S.PHASES
   S.phaseIndex = 0
   S.manualDetail = false
-  S.lists.floor, S.lists.dips = {}, {}
-  S.results.floor, S.results.dips = {}, {}
+  S.lists.floor, S.lists.dips, S.lists.watch = {}, {}, {}
+  S.results.floor, S.results.dips, S.results.watch = {}, {}, {}
   S.candidates = S.lists.floor
   S.market = {}
   S.browseCount = 0
@@ -557,8 +602,8 @@ end
 -- against: the vendor price, or the normal price after the 5% cut.
 local function AddCandidate(mode, result, ref, extra)
   local unitProfit = ref - result.minPrice
-  if unitProfit < 1 then
-    return nil
+  if unitProfit < 1 and mode ~= "watch" then
+    return nil -- a watched item is listed above its price too, as "waiting"
   end
   local key = KeyOf(result.itemKey)
   if S.results[mode][key] then
@@ -593,6 +638,23 @@ end
 
 function S.EvaluateFloor(result, vendor)
   AddCandidate("floor", result, vendor, { vendor = vendor })
+end
+
+-- The watchlist: items you told Floor to buy at a price (/floor watch). Every
+-- browse or snipe result for a watched item becomes a row; at or under the
+-- price it is called out once per scan.
+function S.EvaluateWatch(result)
+  local w = F.db.watch and F.db.watch[result.itemKey.itemID]
+  if not w or not w.buy then
+    return
+  end
+  local c = AddCandidate("watch", result, w.buy, { buy = w.buy, note = w.note })
+  if c and c.unitProfit >= 0 and not c.alerted then
+    c.alerted = true
+    c.new = true
+    c.seenAt = GetTime()
+    S.Alert(c)
+  end
 end
 
 -- Is this item stackable, i.e. sold as a commodity? nil when unknown yet.
@@ -751,6 +813,7 @@ function S.Consider(result, fromSnipe)
   S.RecordMarket(result)
   F.History.Record(itemID, result.minPrice, result.totalQuantity)
   S.EvaluateDip(result)
+  S.EvaluateWatch(result)
 
   local vendor = F.VendorPrice(itemID)
   if vendor == nil then
@@ -899,6 +962,7 @@ function S.StartDetail()
     return S.IsCommodity(c.itemKey) ~= true
   end)
   queueFrom(S.lists.dips, F.db.dipLimit or 25)
+  queueFrom(S.lists.watch, 10) -- only rows at or under the buy price are wanted (min 0)
   -- Start every key-info load now, so each is cached by the time its search goes out.
   for _, c in ipairs(S.detailQueue) do
     KeyReady(c)
@@ -1070,6 +1134,15 @@ end
 -- them, every tier below the reference (cheapest first), whether more cheap
 -- listings may exist beyond the first page of results, and every listing on
 -- the page (for the price ladder).
+-- Under the reference price. A watched item's price is a buy price, so a
+-- unit listed exactly at it counts.
+local function UnderRef(c, unit)
+  if c.mode == "watch" then
+    return unit <= c.ref
+  end
+  return unit < c.ref
+end
+
 local function ReadCommodityListings(c)
   local below, profit, tiers, lastBelow, all = 0, 0, {}, false, {}
   local n = C_AuctionHouse.GetCommoditySearchResultsQuantity(c.itemID)
@@ -1077,7 +1150,7 @@ local function ReadCommodityListings(c)
     local r = C_AuctionHouse.GetCommoditySearchResultInfo(c.itemID, i)
     if r and r.unitPrice and r.quantity then
       table.insert(all, { price = r.unitPrice, quantity = r.quantity })
-      if r.unitPrice < c.ref then
+      if UnderRef(c, r.unitPrice) then
         below = below + r.quantity
         profit = profit + (c.ref - r.unitPrice) * r.quantity
         lastBelow = true
@@ -1100,7 +1173,7 @@ local function ReadItemListings(c)
       local quantity = r.quantity or 1
       local unit = r.buyoutAmount / quantity
       table.insert(all, { price = unit, quantity = quantity })
-      if unit < c.ref then
+      if UnderRef(c, unit) then
         below = below + quantity
         profit = profit + (c.ref - unit) * quantity
         lastBelow = true
@@ -1309,10 +1382,15 @@ function S.SnipeCycle()
 end
 
 function S.Alert(c)
-  local kind = c.mode == "dips" and "below normal" or "below vendor"
-  local _, _, profit = S.Affordable(c)
-  F.Print("|cff66ff66New listing %s:|r %s at %s (%s, %s profit on what you can afford)",
-    kind, F.ItemLink(c.itemID), F.Money(c.minPrice), c.mode == "dips" and ("normal " .. F.Money(c.normal)) or ("vendor " .. F.Money(c.vendor)), F.Money(profit))
+  if c.mode == "watch" then
+    F.Print("|cff66ff66Watched item at your price:|r %s at %s (your price %s, %d listed%s)",
+      F.ItemLink(c.itemID), F.Money(c.minPrice), F.Money(c.buy), c.total or 0, (c.note and c.note ~= "") and (", " .. c.note) or "")
+  else
+    local kind = c.mode == "dips" and "below normal" or "below vendor"
+    local _, _, profit = S.Affordable(c)
+    F.Print("|cff66ff66New listing %s:|r %s at %s (%s, %s profit on what you can afford)",
+      kind, F.ItemLink(c.itemID), F.Money(c.minPrice), c.mode == "dips" and ("normal " .. F.Money(c.normal)) or ("vendor " .. F.Money(c.vendor)), F.Money(profit))
+  end
   if F.db.snipeSound ~= false then
     pcall(function()
       if SOUNDKIT and SOUNDKIT.RAID_WARNING then
@@ -1593,6 +1671,17 @@ local function Compact(list)
   return saved
 end
 
+-- Watched items the last scan saw at or under their buy price.
+function S.WatchHits()
+  local n = 0
+  for _, c in ipairs(S.lists.watch) do
+    if c.unitProfit >= 0 then
+      n = n + 1
+    end
+  end
+  return n
+end
+
 function S.Finish()
   S.state = "done"
   CancelTimer("detailTimer")
@@ -1608,6 +1697,7 @@ function S.Finish()
     items = S.browseCount,
     hits = Compact(S.lists.floor),
     dips = Compact(S.lists.dips),
+    watch = Compact(S.lists.watch),
     drift = drift,
     driftItems = driftItems,
   }
@@ -1615,11 +1705,13 @@ function S.Finish()
   S.timing.totalSeconds = GetTime() - (S.timing.startedAt or GetTime())
   F.Debug("%s", S.TimingText())
 
-  S.doneStatus = string.format("Done%s: %d items seen, %d below vendor price, %d below normal price, %d paying crafts%s",
-    S.quick and " (quick, gear only)" or "", S.browseCount, #S.lists.floor, #S.lists.dips, #S.lists.crafts, S.DriftText(" · market "))
+  local watched = S.WatchHits()
+  local watchText = watched > 0 and string.format(", %d watched at your price", watched) or ""
+  S.doneStatus = string.format("Done%s: %d items seen, %d below vendor price, %d below normal price, %d paying crafts%s%s",
+    S.quick and " (quick, gear only)" or "", S.browseCount, #S.lists.floor, #S.lists.dips, #S.lists.crafts, watchText, S.DriftText(" · market "))
   SetStatus(S.doneStatus)
-  F.Print("Scan done%s: %d items seen, %d below vendor price, %d below their normal price, %d crafts that pay. Memory covers %d items.%s",
-    S.quick and " (quick, gear only)" or "", S.browseCount, #S.lists.floor, #S.lists.dips, #S.lists.crafts, F.History.Count(), S.DriftText(" Market drift: "))
+  F.Print("Scan done%s: %d items seen, %d below vendor price, %d below their normal price, %d crafts that pay%s. Memory covers %d items.%s",
+    S.quick and " (quick, gear only)" or "", S.browseCount, #S.lists.floor, #S.lists.dips, #S.lists.crafts, watchText, F.History.Count(), S.DriftText(" Market drift: "))
   Refresh()
   S.AfterScan()
 end
@@ -1659,6 +1751,10 @@ end
 function S.Open(c)
   if not F.ahOpen or not AuctionHouseFrame then
     F.Print("Open the auction house first.")
+    return
+  end
+  if not c.raw then
+    F.Print("%s was not in the last scan, so there is nothing to open. Search for it in the auction house.", F.ItemLink(c.itemID))
     return
   end
   S.Pause(1.5) -- the click sends its own search; keep ours out of its way

@@ -11,7 +11,7 @@ local ADDON_NAME = ...
 
 Floor = Floor or {}
 local F = Floor
-F.version = "0.7.1"
+F.version = "0.8.0"
 F.debug = false
 F.ahOpen = false
 
@@ -40,6 +40,7 @@ local DEFAULTS = {
   history = {},          -- itemID -> "day:min:qty;..." (see History.lua)
   recipes = {},          -- recipeID -> { name, prof, out, qty, reagents } read from profession windows (see Crafts.lua)
   ignore = {},           -- itemID -> true
+  watch = {},            -- itemID -> { buy = copper, note = string, added = day }: the watchlist (/floor watch)
   pos = nil,             -- saved window position
   last = nil,            -- the last scan's results, for /floor list
 }
@@ -350,6 +351,97 @@ local function ItemIDFromArgument(arg)
   return tonumber(arg)
 end
 
+-- The last price Floor knows for an item: the last scan's lowest, else the
+-- newest daily low in memory. Returns copper, a description of when, or nil.
+local function LastKnownLow(itemID)
+  local price = F.Scan.Price(itemID)
+  if price then
+    local m = F.Scan.market[itemID]
+    return price, string.format("in the last scan, %d listed", m and m.total or 0)
+  end
+  local entries = F.History.Entries(itemID)
+  local last = entries[#entries]
+  if last then
+    local ago = F.History.Today() - last.day
+    return last.min, ago == 0 and "today's low in memory" or string.format("the low %d day%s ago in memory", ago, ago == 1 and "" or "s")
+  end
+  return nil
+end
+
+-- /floor watch                      list the watchlist
+-- /floor watch <item> <price> [note]  add or change an item
+-- /floor watch <item> off           remove it (also /floor unwatch <item>)
+local function WatchCommand(rest)
+  rest = rest or ""
+  if rest == "" then
+    local any = false
+    local ids = {}
+    for itemID in pairs(F.db.watch) do
+      table.insert(ids, itemID)
+    end
+    table.sort(ids)
+    for _, itemID in ipairs(ids) do
+      any = true
+      local w = F.db.watch[itemID]
+      local low, when = LastKnownLow(itemID)
+      local status
+      if not low then
+        status = "never seen"
+      elseif low <= w.buy then
+        status = string.format("|cff66ff66%s|r, %s", F.Money(low), when)
+      else
+        status = string.format("%s, %s", F.Money(low), when)
+      end
+      F.Print("Watching %s at %s%s: %s", F.ItemLink(itemID), F.Money(w.buy), (w.note and w.note ~= "") and (" (" .. w.note .. ")") or "", status)
+    end
+    if not any then
+      F.Print("Nothing is watched. /floor watch <item link or ID> <price> [note] adds an item; Floor calls it out when a scan or Snipe sees it at or under that price.")
+    end
+    return
+  end
+  -- The item: a chat link (which may hold spaces) or an ID.
+  local item, tail = rest:match("^(|c%x+|Hitem:.-|h%[.-%]|h|r)%s*(.*)$")
+  if not item then
+    item, tail = rest:match("^(|Hitem:.-|h%[.-%]|h)%s*(.*)$")
+  end
+  if not item then
+    item, tail = rest:match("^(%S+)%s*(.*)$")
+  end
+  local itemID = ItemIDFromArgument(item)
+  if not itemID then
+    F.Print("Usage: /floor watch <item link or item ID> <price> [note]")
+    return
+  end
+  local priceText, note = (tail or ""):match("^(%S*)%s*(.-)$")
+  if priceText == "off" or priceText == "remove" then
+    if F.db.watch[itemID] then
+      F.db.watch[itemID] = nil
+      F.Print("No longer watching %s.", F.ItemLink(itemID))
+      if F.UI then F.UI.Refresh() end
+    else
+      F.Print("%s is not on the watchlist.", F.ItemLink(itemID))
+    end
+    return
+  end
+  local copper = F.ParseMoney(priceText)
+  if not copper or copper < 1 then
+    local low, when = LastKnownLow(itemID)
+    if low then
+      F.Print("Usage: /floor watch %s <price> [note]. Its last known low is %s (%s).", F.ItemLink(itemID), F.Money(low), when)
+    else
+      F.Print("Usage: /floor watch %s <price> [note]. Floor has not seen this item yet.", F.ItemLink(itemID))
+    end
+    return
+  end
+  local existing = F.db.watch[itemID]
+  F.db.watch[itemID] = { buy = copper, note = note ~= "" and note or (existing and existing.note) or nil, added = (existing and existing.added) or F.History.Today() }
+  local low, when = LastKnownLow(itemID)
+  F.Print("%s %s at %s%s. %s", existing and "Now watching" or "Watching", F.ItemLink(itemID), F.Money(copper),
+    (F.db.watch[itemID].note and (" (" .. F.db.watch[itemID].note .. ")")) or "",
+    low and string.format("Last known low %s, %s.", F.Money(low), when) or "Floor has not seen it yet; the next scan or Snipe will.")
+  if F.UI then F.UI.Refresh() end
+end
+
 local function Help()
   F.Print("Commands:")
   F.Print("/floor            toggle the results window")
@@ -367,12 +459,13 @@ local function Help()
   F.Print("/floor auto on    scan whenever the auction house opens (on/off)")
   F.Print("/floor sort both  order the current view by both (ratio x profit), volume, ratio, profit, unit, lowest, vendor, below or cost")
   F.Print("/floor recipemax 5  dips: a recipe with more copies than this at or near the dip price counts as adjusted, not a dip")
-  F.Print("/floor mode dips  show price dips (items below their normal price); modes: all, floor, dips, bids, crafts")
+  F.Print("/floor mode dips  show price dips (items below their normal price); modes: all, floor, dips, bids, crafts, watch")
   F.Print("/floor recipes    how many recipes Floor has read from your profession windows (open one to teach it)")
   F.Print("/floor bids       read every auction (allowed every 15 min) for next bids below the resale price")
   F.Print("/floor bidtime short  bids: only auctions ending within short (<30 min), medium (<2 h), long (<12 h) or all")
   F.Print("/floor dipall on  dips consider everything, not just stackables, recipes and quest items (on/off; also the button in the dips view)")
   F.Print("/floor stop       stop the scan that is running (the Scan button reads Stop meanwhile); what it found stays")
+  F.Print("/floor watch <item> 3s50c [note]  watch an item: every scan or Snipe calls it out at or under that price; /floor watch lists, /floor unwatch <item> removes")
   F.Print("/floor dip 60     a dip is a lowest price at or under this %% of the normal price")
   F.Print("/floor dipdays 3  days of price memory needed before an item can be a dip")
   F.Print("/floor dipwindow 7  the normal price is the median of the daily lows over this many days")
@@ -470,6 +563,8 @@ SlashCmdList["FLOOR"] = function(input)
     local copper = F.ParseMoney(rest)
     if (F.db.mode or "floor") == "all" then
       F.Print("The Sure things view takes each kind's settings from its own view: switch to the vendor floor, bid snipes or crafts first.")
+    elseif (F.db.mode or "floor") == "watch" then
+      F.Print("The watchlist has no minimum: each item's buy price is the test (/floor watch <item> <price> changes it).")
     elseif copper then
       local mode = F.db.mode or "floor"
       F.db.mins[mode] = math.max(1, copper)
@@ -496,9 +591,11 @@ SlashCmdList["FLOOR"] = function(input)
     end
   elseif command == "mode" then
     local mode = rest:lower()
-    local names = { all = "sure things (vendor floor, bid snipes and crafts together)", floor = "the vendor floor", dips = "price dips", bids = "bid snipes", crafts = "crafts" }
+    local names = { all = "sure things (vendor floor, bid snipes and crafts together)", floor = "the vendor floor", dips = "price dips", bids = "bid snipes", crafts = "crafts", watch = "the watchlist" }
     if mode == "all" or mode == "sure" or mode == "reliable" then
       F.db.mode = "all"
+    elseif mode == "watch" or mode == "watchlist" then
+      F.db.mode = "watch"
     elseif mode == "dips" or mode == "dip" then
       F.db.mode = "dips"
     elseif mode == "floor" or mode == "vendor" then
@@ -508,7 +605,7 @@ SlashCmdList["FLOOR"] = function(input)
     elseif mode == "crafts" or mode == "craft" then
       F.db.mode = "crafts"
     else
-      local order = { "all", "floor", "dips", "bids", "crafts" }
+      local order = { "all", "floor", "dips", "bids", "crafts", "watch" }
       local nextMode = order[1]
       for i, m in ipairs(order) do
         if m == F.db.mode then
@@ -637,6 +734,19 @@ SlashCmdList["FLOOR"] = function(input)
       F.db.autoScan = not F.db.autoScan
     end
     F.Print("Scan on auction house open: %s", F.db.autoScan and "on" or "off")
+  elseif command == "watch" then
+    WatchCommand(rest)
+  elseif command == "unwatch" then
+    local itemID = ItemIDFromArgument(rest)
+    if itemID and F.db.watch[itemID] then
+      F.db.watch[itemID] = nil
+      F.Print("No longer watching %s.", F.ItemLink(itemID))
+      if F.UI then F.UI.Refresh() end
+    elseif itemID then
+      F.Print("%s is not on the watchlist.", F.ItemLink(itemID))
+    else
+      F.Print("Usage: /floor unwatch <item link or item ID>")
+    end
   elseif command == "ignore" then
     local itemID = ItemIDFromArgument(rest)
     if itemID then
@@ -674,7 +784,7 @@ SlashCmdList["FLOOR"] = function(input)
       FloorDB.history = {}
       F.Print("Price memory cleared.")
     else
-      local history = FloorDB.history
+      local history, watch = FloorDB.history, FloorDB.watch
       for key in pairs(FloorDB) do
         FloorDB[key] = nil
       end
@@ -686,7 +796,8 @@ SlashCmdList["FLOOR"] = function(input)
         end
       end
       FloorDB.history = history or {}
-      F.Print("Settings and the last scan were reset. Price memory was kept (/floor reset history clears it).")
+      FloorDB.watch = watch or {}
+      F.Print("Settings and the last scan were reset. Price memory and the watchlist were kept (/floor reset history clears the memory; /floor unwatch clears watched items).")
     end
     if F.UI then F.UI.Refresh() end
   else

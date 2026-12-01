@@ -311,7 +311,9 @@ local function CreateRow(index)
   end)
 
   row:SetScript("OnClick", function()
-    if row.candidate then
+    if row.candidate and row.candidate.stub then
+      F.Print("%s was not in the last scan. Search for it in the auction house, or scan again.", F.ItemLink(row.candidate.itemID))
+    elseif row.candidate then
       if IsShiftKeyDown() then
         F.Scan.DetailOne(row.candidate)
       else
@@ -423,6 +425,7 @@ local function Build()
   frame.modeDips = ModeButton("dips", "Price dips", 312)
   frame.modeBids = ModeButton("bids", "Bid snipes", 428)
   frame.modeCrafts = ModeButton("crafts", "Crafts", 544)
+  frame.modeWatch = ModeButton("watch", "Watch", 660)
 
   local drag = CreateFrame("Frame", nil, frame)
   drag:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0)
@@ -512,7 +515,7 @@ local function Build()
   frame.check:SetScript("OnClick", function()
     local queued = 0
     for _, c in ipairs(F.Scan.Visible()) do
-      if not c.detailed and c.mode ~= "bids" then
+      if not c.detailed and c.mode ~= "bids" and not c.stub and (c.mode ~= "watch" or c.unitProfit >= 0) then
         F.Scan.DetailOne(c)
         queued = queued + 1
         if queued >= (F.db.detailLimit or 25) then
@@ -682,6 +685,7 @@ local function Draw()
   local bids = (mode == "bids")
   local crafts = (mode == "crafts")
   local all = (mode == "all")
+  local watch = (mode == "watch")
   local visible = F.Scan.Visible(mode)
   local maxOffset = math.max(0, #visible - ROWS)
   if offset > maxOffset then
@@ -694,6 +698,7 @@ local function Draw()
   frame.modeDips:SetText((dips and "> " or "") .. frame.modeDips.label)
   frame.modeBids:SetText((bids and "> " or "") .. frame.modeBids.label)
   frame.modeCrafts:SetText((crafts and "> " or "") .. frame.modeCrafts.label)
+  frame.modeWatch:SetText((watch and "> " or "") .. frame.modeWatch.label)
   frame.check:SetShown(not bids and not crafts)
   frame.scan:SetText(F.Scan.Busy() and "|cffff6666Stop|r" or "Scan")
   frame.dipScope:SetShown(dips)
@@ -717,6 +722,12 @@ local function Draw()
     headers.unit.text:SetText("Profit/unit")
     headers.below.text:SetText("Units / time")
     headers.cost.text:SetText("Cost")
+  elseif watch then
+    headers.lowest.text:SetText("Lowest")
+    headers.vendor.text:SetText("Buy at")
+    headers.unit.text:SetText("Under by")
+    headers.below.text:SetText("Buy / under")
+    headers.cost.text:SetText("Cost")
   else
     headers.lowest.text:SetText("Lowest")
     headers.vendor.text:SetText(dips and "Normal" or "Vendor")
@@ -726,8 +737,9 @@ local function Draw()
   end
   -- In the dips view the Ratio column becomes Volume (units on the market);
   -- in the crafts view it reads Margin.
-  headers.ratio.text:SetText(dips and "Volume" or (crafts and "Margin" or "Ratio"))
+  headers.ratio.text:SetText(dips and "Volume" or (crafts and "Margin" or (watch and "Under %" or "Ratio")))
   headers.ratio.sortKey = dips and "volume" or "ratio"
+  headers.profit.text:SetText(watch and "Saved" or "Profit")
 
   local activeSort = F.Scan.SortKey(mode)
   frame.sortButton:SetText(SORT_LABELS[activeSort] or ("Order: " .. activeSort))
@@ -756,7 +768,46 @@ local function Draw()
       if c.new and c.seenAt and GetTime() - c.seenAt < 120 then
         shown = "|cff66ff66new|r " .. shown
       end
+      if c.mode == "watch" and c.note and c.note ~= "" then
+        shown = shown .. " |cff888888" .. c.note .. "|r"
+      end
       row.name:SetText(shown)
+      if c.stub then
+        -- a watched item the last scan did not see
+        row.lowest:SetText("|cff888888not seen in the last scan|r")
+        row.vendor:SetText(F.Money(c.buy))
+        row.unit:SetText("")
+        row.ratio:SetText("")
+        row.below:SetText("")
+        row.profit:SetText("")
+        row.cost:SetText("")
+        row:Show()
+      elseif c.mode == "watch" then
+        local under = c.unitProfit >= 0
+        row.lowest:SetText((under and "|cff66ff66" or "") .. F.Money(c.minPrice) .. (under and "|r" or ""))
+        row.vendor:SetText(F.Money(c.buy))
+        if under then
+          row.unit:SetText(F.Money(c.unitProfit))
+          row.ratio:SetText(string.format("%d%%", math.floor(c.unitProfit / c.buy * 100 + 0.5)))
+          local units, cost, profit, truncated = F.Scan.Affordable(c)
+          if c.detailed then
+            row.below:SetText(tostring(units) .. " / " .. tostring(c.belowUnits or 0) .. (c.more and "+" or ""))
+            row.profit:SetText(F.Money(profit))
+            row.cost:SetText((truncated and "|cffffd060" or "") .. F.Money(cost) .. (truncated and "|r" or ""))
+          else
+            row.below:SetText("? / ?")
+            row.profit:SetText(c.detailFailed and "|cff888888no answer|r" or "|cff888888not checked|r")
+            row.cost:SetText("|cff888888" .. F.Money(c.minPrice) .. " ea|r")
+          end
+        else
+          row.unit:SetText("|cff888888+" .. F.Money(-c.unitProfit) .. " over|r")
+          row.ratio:SetText("")
+          row.below:SetText("")
+          row.profit:SetText("|cff888888waiting|r")
+          row.cost:SetText("|cff888888" .. F.Money(c.minPrice) .. " ea|r")
+        end
+        row:Show()
+      else
       local lowest = F.Money(c.minPrice)
       if c.mode == "dips" and c.marketIntact == true then
         lowest = "|cff66ff66" .. lowest .. "|r"   -- outlier in an intact market
@@ -819,6 +870,7 @@ local function Draw()
         row.cost:SetText("|cff888888" .. F.Money(c.minPrice) .. " ea|r")
       end
       row:Show()
+      end
     else
       row:Hide()
     end
@@ -834,6 +886,8 @@ local function Draw()
     footer = "Crafts: conversions where the reagents cost less than the product sells for (after the 5% cut, or v = vendored). Prices from the last scan's lowest listings. Recipes come from built-ins plus any profession window you open."
   elseif bids then
     footer = "Bids: auctions ending within " .. (F.Scan.TIME_LEFT[F.db.bidMaxTimeLeft or 1] or "?") .. " whose next bid is under the resale price (normal after the 5% cut, or v = vendor price). /floor bidtime widens it. Click a row, then bid in the auction house."
+  elseif watch then
+    footer = "Watch: items you told Floor to buy at a price. /floor watch <item link> <price> [note] adds one, /floor unwatch removes it. Green = at or under your price now (a scan or Snipe also calls it out in chat); grey = waiting. Click a row to open it; buying is your click."
   elseif dips then
     footer = "Dips (" .. (F.db.dipAll and "everything, gear included" or "stackables, recipes and quest items") .. "): lowest at or under " .. tostring(F.db.dipPercent or 60) .. "% of the trend-adjusted normal, ordered by volume then resale per unit. Green lowest = outlier in an intact market; orange normal = re-anchored to today's median; red normal = falling." .. F.Scan.DriftText(" Market: ")
   else
@@ -849,7 +903,8 @@ function UI.FillBoxes()
   end
   local mode = F.db.mode or "floor"
   local all = (mode == "all")
-  frame.minGroup:SetShown(not all)
+  local watch = (mode == "watch")
+  frame.minGroup:SetShown(not all and not watch) -- the watchlist's test is each item's buy price
   frame.maxGroup:SetShown(not all)
   frame.allNote:SetShown(all)
   if all then

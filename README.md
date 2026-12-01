@@ -88,6 +88,8 @@ to open it; you buy or bid in the auction house.
 | `/floor scan` | scan (the auction house must be open): gear first, then the rest, then bids if allowed |
 | `/floor quick` | fast pass: weapons and armor only |
 | `/floor stop` | stop the running scan and keep what it found (the Scan button reads Stop meanwhile) |
+| `/floor watch <item> 3s50c [note]` | watch an item: scans and Snipe call it out at or under that price; `/floor watch` alone lists the watchlist |
+| `/floor unwatch <item>` | stop watching an item (also `/floor watch <item> off`) |
 | `/floor snipe on` | watch the newest listings every few seconds; `off`, `<seconds>`, `sound` |
 | `/floor loop 60` | rescan every 60 seconds while the auction house is open; `/floor loop off` |
 | `/floor bidsonscan off` | stop the scan from also running the bid dump |
@@ -98,7 +100,7 @@ to open it; you buy or bid in the auction house.
 | `/floor limit 25` | how many candidates get their listings checked after a scan |
 | `/floor auto on` | scan whenever the auction house opens |
 | `/floor sort both` | order rows by both (ratio x profit), ratio, profit, unit, lowest, vendor or below |
-| `/floor mode dips` | show price dips; also `all` (sure things), `floor`, `bids` and `crafts` |
+| `/floor mode dips` | show price dips; also `all` (sure things), `floor`, `bids`, `crafts` and `watch` |
 | `/floor recipes` | recipes read from your professions; `/floor recipes clear` forgets them |
 | `/floor bids` | read every auction for next bids below resale (allowed every 15 min) |
 | `/floor bidtime short` | bids: only auctions ending within short (<30 min), medium, long or all |
@@ -119,6 +121,37 @@ vendor floor, price dips, bid snipes and crafts each remember their own, and
 the boxes (and `/floor min`, `/floor max`) act on the view that is showing.
 The Sure things view has none of its own; it takes each kind's settings from
 that kind's view.
+
+## Watchlist
+
+The **Watch** view is for items you want at a price of your own: materials for
+a profession you are leveling, something you expect to rise. Tell Floor the
+item and the price:
+
+```
+/floor watch [Thick Leather] 3s50c LW 150-250
+```
+
+The item can be a chat link (shift-click it into the box) or an item ID, the
+price is per unit in the usual forms (`3s50c`, `90c`, `1g`), and anything
+after the price is a note that shows beside the item. Every scan and every
+Snipe cycle then checks the watchlist: when a watched item is listed at or
+under your price, Floor calls it out in chat with a sound, once per scan, and
+the row turns green. The columns read **Lowest** (the cheapest unit now),
+**Buy at** (your price), **Under by** and **Under %** (how far below your
+price the lowest sits), **Buy / under** (units you can afford within max
+spend / units listed at or under your price, once the listing check has run)
+and **Saved** (what those units come to below your price). Items above your
+price stay listed in grey as waiting, with how far over they are, and items
+the last scan did not see at all show as "not seen in the last scan". The
+view has no minimum profit setting: the price you gave is the whole test.
+Max spend still applies.
+
+`/floor watch` alone lists everything watched with its last known low, from
+the last scan or from price memory. `/floor watch <item> <price>` changes a
+price (the row re-tests at once; its listing check runs again on the next scan
+or Check more). `/floor unwatch <item>` or `/floor watch <item> off` removes
+one. The watchlist survives `/floor reset`.
 
 ## Price dips
 
